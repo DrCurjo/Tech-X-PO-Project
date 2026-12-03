@@ -7,6 +7,8 @@ DEFAULT_SERVO_FREQ_HZ = 50
 DEFAULT_UNLOCKED_PULSE_US = 800
 DEFAULT_LOCKED_PULSE_US = 2100
 DEFAULT_SETTLE_S = 0.6
+DEFAULT_STEP_US = 50
+DEFAULT_STEP_DELAY_S = 0.04
 
 
 class ServoController:
@@ -18,6 +20,8 @@ class ServoController:
         locked_pulse_us: int = DEFAULT_LOCKED_PULSE_US,
         unlocked_pulse_us: int = DEFAULT_UNLOCKED_PULSE_US,
         settle_s: float = DEFAULT_SETTLE_S,
+        step_us: int = DEFAULT_STEP_US,
+        step_delay_s: float = DEFAULT_STEP_DELAY_S,
     ) -> None:
         self.pin = pin
         self.chip = chip
@@ -25,6 +29,9 @@ class ServoController:
         self.locked_pulse_us = locked_pulse_us
         self.unlocked_pulse_us = unlocked_pulse_us
         self.settle_s = settle_s
+        self.step_us = max(1, abs(step_us))
+        self.step_delay_s = max(0.0, step_delay_s)
+        self._current_pulse_us: int | None = None
 
         self._handle = lgpio.gpiochip_open(self.chip)
         if self._handle < 0:
@@ -39,42 +46,61 @@ class ServoController:
                 f"Failed to claim GPIO {self.pin}: {lgpio.error_text(rc)}"
             )
 
-    def set_pulse_width(
-        self,
-        pulse_width_us: int,
-        settle_s: float | None = None,
-        release_after: bool = True,
-    ) -> None:
+    def _send_servo_pulse(self, pulse_width_us: int) -> None:
         rc = lgpio.tx_servo(self._handle, self.pin, pulse_width_us, self.freq_hz)
         if rc < 0:
             raise RuntimeError(
                 f"Failed to send servo pulse {pulse_width_us} us: {lgpio.error_text(rc)}"
             )
+        self._current_pulse_us = pulse_width_us
+
+    def set_pulse_width(
+        self,
+        pulse_width_us: int,
+        settle_s: float | None = None,
+        release_after: bool = True,
+        smooth: bool = True,
+        step_us: int | None = None,
+        step_delay_s: float | None = None,
+    ) -> None:
+        step = self.step_us if step_us is None else max(1, abs(step_us))
+        delay = self.step_delay_s if step_delay_s is None else max(0.0, step_delay_s)
+
+        if smooth and self._current_pulse_us is not None and self._current_pulse_us != pulse_width_us:
+            start = self._current_pulse_us
+            direction = 1 if pulse_width_us > start else -1
+            for current in range(start + direction * step, pulse_width_us, direction * step):
+                self._send_servo_pulse(current)
+                if delay > 0:
+                    sleep(delay)
+
+        self._send_servo_pulse(pulse_width_us)
 
         wait_time = self.settle_s if settle_s is None else settle_s
         if wait_time > 0:
             sleep(wait_time)
 
-        if release_after and pulse_width_us != 0:
+        if release_after:
             self.stop_signal()
 
-    def unlock(self) -> None:
-        self.set_pulse_width(self.unlocked_pulse_us)
+    def unlock(self, smooth: bool = True) -> None:
+        self.set_pulse_width(self.unlocked_pulse_us, smooth=smooth)
 
-    def lock(self) -> None:
-        self.set_pulse_width(self.locked_pulse_us)
+    def lock(self, smooth: bool = True) -> None:
+        self.set_pulse_width(self.locked_pulse_us, smooth=smooth)
 
     def stop_signal(self) -> None:
-        rc = lgpio.tx_servo(self._handle, self.pin, 0, self.freq_hz)
+        # Duty cycle 0 turns off PWM cleanly without triggering tx_servo pulse-width validation
+        rc = lgpio.tx_pwm(self._handle, self.pin, self.freq_hz, 0)
         if rc < 0:
             raise RuntimeError(
-                f"Failed to stop servo pulse on GPIO {self.pin}: {lgpio.error_text(rc)}"
+                f"Failed to stop PWM on GPIO {self.pin}: {lgpio.error_text(rc)}"
             )
 
     def close(self) -> None:
         if getattr(self, "_handle", None) is not None and self._handle >= 0:
             try:
-                lgpio.tx_servo(self._handle, self.pin, 0, self.freq_hz)
+                lgpio.tx_pwm(self._handle, self.pin, self.freq_hz, 0)
                 lgpio.gpio_free(self._handle, self.pin)
             finally:
                 lgpio.gpiochip_close(self._handle)
@@ -89,6 +115,8 @@ class ServoController:
 
 if __name__ == "__main__":
     with ServoController() as servo:
+        servo.lock()
+        sleep(0.5)
         servo.unlock()
         sleep(0.8)
         servo.lock()
