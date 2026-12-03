@@ -1,0 +1,376 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport"
+      content="width=device-width, initial-scale=1">
+
+<title>Robot Controller</title>
+
+<style>
+* {
+    box-sizing: border-box;
+}
+
+body {
+    background: #101827;
+    color: white;
+    font-family: system-ui, sans-serif;
+    margin: 0;
+    padding: 20px;
+}
+
+.container {
+    max-width: 520px;
+    margin: auto;
+}
+
+.panel {
+    background: #1e293b;
+    border-radius: 14px;
+    padding: 18px;
+    margin-bottom: 16px;
+}
+
+.status {
+    color: #f87171;
+}
+
+.connected {
+    color: #4ade80;
+}
+
+button {
+    border: 0;
+    border-radius: 12px;
+    padding: 18px;
+    font-size: 17px;
+    color: white;
+    background: #334155;
+    cursor: pointer;
+    touch-action: none;
+    user-select: none;
+}
+
+button:active {
+    background: #64748b;
+}
+
+.controls {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    max-width: 340px;
+    margin: 20px auto;
+}
+
+.stop {
+    background: #dc2626;
+}
+
+.arm {
+    background: #15803d;
+    width: 100%;
+}
+
+.disarm {
+    background: #b45309;
+}
+
+input {
+    width: 100%;
+}
+
+.telemetry {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+}
+
+.metric {
+    background: #334155;
+    padding: 14px;
+    border-radius: 10px;
+}
+
+.metric strong {
+    display: block;
+    font-size: 22px;
+    margin-top: 5px;
+}
+</style>
+</head>
+
+<body>
+<div class="container">
+
+    <h1>🤖 Robot Controller</h1>
+
+    <div class="panel">
+        <h3>Connection</h3>
+        <p id="connection" class="status">
+            Connecting...
+        </p>
+        <p id="robotStatus">Disarmed</p>
+    </div>
+
+    <div class="panel">
+        <h3>Robot Controls</h3>
+
+        <button id="armButton" class="arm">
+            ARM ROBOT
+        </button>
+
+        <div class="controls">
+
+            <div></div>
+
+            <button data-direction="forward">
+                ▲
+            </button>
+
+            <div></div>
+
+            <button data-direction="left">
+                ◀
+            </button>
+
+            <button id="stopButton" class="stop">
+                STOP
+            </button>
+
+            <button data-direction="right">
+                ▶
+            </button>
+
+            <div></div>
+
+            <button data-direction="reverse">
+                ▼
+            </button>
+
+            <div></div>
+
+        </div>
+
+        <label for="speed">
+            Motor speed: <span id="speedValue">150</span>
+        </label>
+
+        <input type="range"
+               id="speed"
+               min="0"
+               max="255"
+               value="150">
+    </div>
+
+    <div class="panel">
+        <h3>Telemetry</h3>
+
+        <div class="telemetry">
+
+            <div class="metric">
+                Battery
+                <strong id="battery">--</strong>
+            </div>
+
+            <div class="metric">
+                Temperature
+                <strong id="temperature">--</strong>
+            </div>
+
+            <div class="metric">
+                Left motor
+                <strong id="left">0</strong>
+            </div>
+
+            <div class="metric">
+                Right motor
+                <strong id="right">0</strong>
+            </div>
+
+        </div>
+    </div>
+
+</div>
+
+<script>
+const ws = new WebSocket(
+    `ws://${location.hostname}:8765`
+);
+
+let armed = false;
+let activeDirection = null;
+let currentSpeed = 150;
+
+const connection =
+    document.getElementById("connection");
+
+const robotStatus =
+    document.getElementById("robotStatus");
+
+const armButton =
+    document.getElementById("armButton");
+
+const speedSlider =
+    document.getElementById("speed");
+
+function send(data) {
+    if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(data));
+    }
+}
+
+ws.onopen = () => {
+    connection.textContent = "Connected";
+    connection.className = "connected";
+};
+
+ws.onclose = () => {
+    connection.textContent = "Disconnected";
+    connection.className = "status";
+
+    armed = false;
+    activeDirection = null;
+    updateArmButton();
+};
+
+ws.onerror = () => {
+    connection.textContent = "Connection error";
+};
+
+ws.onmessage = (event) => {
+    const data = JSON.parse(event.data);
+
+    if (data.type === "telemetry" ||
+        data.type === "status") {
+
+        document.getElementById("left").textContent =
+            data.left ?? 0;
+
+        document.getElementById("right").textContent =
+            data.right ?? 0;
+
+        document.getElementById("battery").textContent =
+            data.battery == null
+                ? "--"
+                : data.battery + "%";
+
+        document.getElementById("temperature").textContent =
+            data.temperature == null
+                ? "--"
+                : data.temperature + "°C";
+
+        if (data.armed !== undefined) {
+            armed = data.armed;
+            updateArmButton();
+        }
+    }
+};
+
+function updateArmButton() {
+    armButton.textContent =
+        armed ? "DISARM ROBOT" : "ARM ROBOT";
+
+    armButton.className =
+        armed ? "disarm" : "arm";
+
+    robotStatus.textContent =
+        armed ? "Armed" : "Disarmed";
+}
+
+armButton.onclick = () => {
+    if (!armed) {
+        send({
+            type: "arm",
+            enabled: true
+        });
+    } else {
+        activeDirection = null;
+        send({ type: "stop" });
+
+        send({
+            type: "arm",
+            enabled: false
+        });
+    }
+};
+
+speedSlider.oninput = () => {
+    currentSpeed = Number(speedSlider.value);
+
+    document.getElementById("speedValue").textContent =
+        currentSpeed;
+};
+
+function movement(direction) {
+    const speed = currentSpeed;
+
+    const commands = {
+        forward: [speed, speed],
+        reverse: [-speed, -speed],
+        left: [-speed, speed],
+        right: [speed, -speed]
+    };
+
+    return commands[direction] || [0, 0];
+}
+
+function drive() {
+    if (!armed || !activeDirection) return;
+
+    const [left, right] =
+        movement(activeDirection);
+
+    send({
+        type: "drive",
+        left,
+        right
+    });
+}
+
+function stop() {
+    activeDirection = null;
+    send({ type: "stop" });
+}
+
+document.querySelectorAll(
+    "[data-direction]"
+).forEach(button => {
+
+    const direction = button.dataset.direction;
+
+    button.addEventListener("pointerdown", event => {
+        event.preventDefault();
+
+        if (!armed) return;
+
+        activeDirection = direction;
+        drive();
+    });
+
+    button.addEventListener("pointerup", stop);
+    button.addEventListener("pointercancel", stop);
+    button.addEventListener("lostpointercapture", stop);
+    button.addEventListener("contextmenu", event => {
+        event.preventDefault();
+    });
+});
+
+document.getElementById("stopButton")
+    .onclick = stop;
+
+window.addEventListener("blur", stop);
+
+document.addEventListener("visibilitychange", () => {
+    if (document.hidden) stop();
+});
+
+// Send a fresh drive command while a button is held.
+// This also refreshes the server-side safety timeout.
+setInterval(drive, 150);
+
+</script>
+</body>
+</html>
