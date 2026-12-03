@@ -4,12 +4,14 @@ import lgpio
 DEFAULT_CHIP = 15
 DEFAULT_SERVO_PIN = 12  # BCM GPIO 12 (physical pin 32)
 DEFAULT_SERVO_FREQ_HZ = 50
-DEFAULT_UNLOCKED_PULSE_US = 1625
+DEFAULT_UNLOCKED_PULSE_US = 1500
 DEFAULT_LOCKED_PULSE_US = 2100
 DEFAULT_SETTLE_S = 0.6
-DEFAULT_LOCK_SETTLE_S = 0.8
+DEFAULT_LOCK_SETTLE_S = 1.2
 DEFAULT_STEP_US = 50
 DEFAULT_STEP_DELAY_S = 0.04
+DEFAULT_LOCK_STEP_US = 25
+DEFAULT_LOCK_STEP_DELAY_S = 0.05
 
 
 class ServoController:
@@ -24,6 +26,8 @@ class ServoController:
         lock_settle_s: float = DEFAULT_LOCK_SETTLE_S,
         step_us: int = DEFAULT_STEP_US,
         step_delay_s: float = DEFAULT_STEP_DELAY_S,
+        lock_step_us: int = DEFAULT_LOCK_STEP_US,
+        lock_step_delay_s: float = DEFAULT_LOCK_STEP_DELAY_S,
     ) -> None:
         self.pin = pin
         self.chip = chip
@@ -34,6 +38,8 @@ class ServoController:
         self.lock_settle_s = lock_settle_s
         self.step_us = max(1, abs(step_us))
         self.step_delay_s = max(0.0, step_delay_s)
+        self.lock_step_us = max(1, abs(lock_step_us))
+        self.lock_step_delay_s = max(0.0, lock_step_delay_s)
         self._current_pulse_us: int | None = None
 
         self._handle = lgpio.gpiochip_open(self.chip)
@@ -100,6 +106,8 @@ class ServoController:
             settle_s=self.lock_settle_s,
             release_after=False,
             smooth=smooth,
+            step_us=self.lock_step_us,
+            step_delay_s=self.lock_step_delay_s,
         )
 
     def stop_signal(self) -> None:
