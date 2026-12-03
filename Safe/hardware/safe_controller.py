@@ -13,7 +13,7 @@ from Safe.hardware.safe_servo import DEFAULT_CHIP, ServoController
 DEFAULT_RED_LED_PIN = 17
 DEFAULT_GREEN_LED_PIN = 27
 DEFAULT_BUZZER_PIN = 18
-DEFAULT_HOLD_OPEN_S = 2.0
+DEFAULT_AUTO_CLOSE_S = 10.0
 
 
 class BuzzerController:
@@ -85,7 +85,7 @@ class SafeHardwareController:
         red_led_pin: int = DEFAULT_RED_LED_PIN,
         green_led_pin: int = DEFAULT_GREEN_LED_PIN,
         buzzer_pin: int = DEFAULT_BUZZER_PIN,
-        hold_open_s: float = DEFAULT_HOLD_OPEN_S,
+        auto_close_s: float = DEFAULT_AUTO_CLOSE_S,
         servo: ServoController | None = None,
         buzzer: BuzzerController | None = None,
     ) -> None:
@@ -93,7 +93,7 @@ class SafeHardwareController:
         self.red_led_pin = red_led_pin
         self.green_led_pin = green_led_pin
         self.buzzer_pin = buzzer_pin
-        self.hold_open_s = max(0.0, hold_open_s)
+        self.auto_close_s = max(0.0, auto_close_s)
 
         self._owns_servo = servo is None
         self.servo = servo if servo is not None else ServoController(chip=chip)
@@ -137,14 +137,20 @@ class SafeHardwareController:
         self._write_pin(self.red_led_pin, 1 if red else 0)
         self._write_pin(self.green_led_pin, 1 if green else 0)
 
-    def pass_signin(self, hold_open_s: float | None = None) -> None:
-        wait_open = self.hold_open_s if hold_open_s is None else max(0.0, hold_open_s)
+    def pass_signin(
+        self,
+        auto_close: bool = True,
+        auto_close_s: float | None = None,
+    ) -> None:
+        close_delay = self.auto_close_s if auto_close_s is None else max(0.0, auto_close_s)
         self.set_leds(red=False, green=True)
         if self.buzzer is not None:
             self.buzzer.happy_sound()
         self.servo.unlock()
-        if wait_open > 0:
-            sleep(wait_open)
+        if auto_close:
+            if close_delay > 0:
+                sleep(close_delay)
+            self.door_close()
 
     def failed_signin(self) -> None:
         self.set_leds(red=True, green=False)
@@ -160,8 +166,7 @@ class SafeHardwareController:
     def simulate(self) -> None:
         self.failed_signin()
         sleep(0.5)
-        self.pass_signin()
-        self.door_close()
+        self.pass_signin(auto_close=True)
 
     def _close_subcontrollers(self) -> None:
         if getattr(self, "_owns_buzzer", False) and getattr(self, "buzzer", None) is not None:
@@ -211,7 +216,17 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--red-led", type=int, default=DEFAULT_RED_LED_PIN)
     parser.add_argument("--green-led", type=int, default=DEFAULT_GREEN_LED_PIN)
     parser.add_argument("--buzzer", type=int, default=DEFAULT_BUZZER_PIN)
-    parser.add_argument("--hold-open", type=float, default=DEFAULT_HOLD_OPEN_S)
+    parser.add_argument(
+        "--auto-close-s",
+        type=float,
+        default=DEFAULT_AUTO_CLOSE_S,
+        help="Seconds to wait after unlocking before auto-closing",
+    )
+    parser.add_argument(
+        "--no-auto-close",
+        action="store_true",
+        help="Leave the door open after pass-signin instead of auto-closing",
+    )
     return parser.parse_args()
 
 
@@ -221,10 +236,13 @@ if __name__ == "__main__":
         red_led_pin=args.red_led,
         green_led_pin=args.green_led,
         buzzer_pin=args.buzzer,
-        hold_open_s=args.hold_open,
+        auto_close_s=args.auto_close_s,
     ) as controller:
         if args.action == "pass-signin":
-            controller.pass_signin()
+            controller.pass_signin(
+                auto_close=not args.no_auto_close,
+                auto_close_s=args.auto_close_s,
+            )
         elif args.action == "failed-signin":
             controller.failed_signin()
         elif args.action == "door-close":
