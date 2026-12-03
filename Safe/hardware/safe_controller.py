@@ -5,13 +5,13 @@ from pathlib import Path
 import sys
 from time import sleep
 
-# Adds the project root to sys.path whether run from the repo root or Safe/
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+# Adds the project root (three levels up from Safe/hardware/) to sys.path
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from Safe.hardware.safe_buzzer import BuzzerController
-from Safe.hardware.safe_leds import LEDController
+from Safe.hardware.safe_led import LEDController
 from Safe.hardware.safe_servo import ServoController
 
 
