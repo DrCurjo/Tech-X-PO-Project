@@ -2,10 +2,23 @@ from time import sleep
 import lgpio
 
 GPIO_CHIP = 15
-SERVO_PIN = 12  # Change to your actual BCM GPIO pin
+SERVO_PIN = 12  # BCM GPIO 12 (physical pin 32)
+SERVO_FREQ_HZ = 50
+PULSE_STEPS_US = (800, 1000, 1200, 1500, 1800, 2000, 2200)
+STEP_SETTLE_S = 0.6
+PAUSE_BETWEEN_STEPS_S = 0.6
+
+
+def send_pulse(handle: int, pin: int, pulse_us: int) -> None:
+    rc = lgpio.tx_servo(handle, pin, pulse_us, SERVO_FREQ_HZ)
+    if rc < 0:
+        raise RuntimeError(
+            f"tx_servo({pulse_us}) failed on GPIO {pin}: {lgpio.error_text(rc)}"
+        )
 
 
 def main() -> None:
+    print(f"Using gpiochip{GPIO_CHIP} on BCM GPIO {SERVO_PIN}")
     handle = lgpio.gpiochip_open(GPIO_CHIP)
     if handle < 0:
         raise RuntimeError(
@@ -20,17 +33,16 @@ def main() -> None:
         )
 
     try:
-        for pulse_us in (1000, 1500, 2000, 1500, 1000):
-            print(f"Setting pulse width: {pulse_us} us")
-            rc_pwm = lgpio.tx_servo(handle, SERVO_PIN, pulse_us)
-            if rc_pwm < 0:
-                raise RuntimeError(
-                    f"tx_servo({pulse_us}) failed: {lgpio.error_text(rc_pwm)}"
-                )
-            sleep(1.2)
+        for pulse_us in PULSE_STEPS_US:
+            print(f"Pulse width: {pulse_us} us")
+            send_pulse(handle, SERVO_PIN, pulse_us)
+            sleep(STEP_SETTLE_S)
+            # Stop pulse output between steps to prevent holding against mechanical stops
+            send_pulse(handle, SERVO_PIN, 0)
+            sleep(PAUSE_BETWEEN_STEPS_S)
     finally:
         try:
-            lgpio.tx_servo(handle, SERVO_PIN, 0)
+            lgpio.tx_servo(handle, SERVO_PIN, 0, SERVO_FREQ_HZ)
             lgpio.gpio_free(handle, SERVO_PIN)
         finally:
             lgpio.gpiochip_close(handle)
