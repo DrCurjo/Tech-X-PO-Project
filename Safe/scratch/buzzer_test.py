@@ -32,7 +32,7 @@ class BuzzerController:
         try:
             sleep(duration_s)
         finally:
-            lgpio.tx_pwm(self._handle, self.pin, 0, 0)
+            lgpio.tx_pwm(self._handle, self.pin, freq_hz, 0)
             lgpio.gpio_write(self._handle, self.pin, 0)
         if pause_after_s > 0:
             sleep(pause_after_s)
