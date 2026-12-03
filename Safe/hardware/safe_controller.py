@@ -1,119 +1,135 @@
-from __future__ import annotations
-
-import argparse
-from pathlib import Path
-import sys
 from time import sleep
+import lgpio
 
-# Adds the project root (three levels up from Safe/hardware/) to sys.path
-PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
+DEFAULT_CHIP = 15
+DEFAULT_SERVO_PIN = 12  # BCM GPIO 12 (physical pin 32)
+DEFAULT_SERVO_FREQ_HZ = 50
+DEFAULT_UNLOCKED_PULSE_US = 1625
+DEFAULT_LOCKED_PULSE_US = 2100
+DEFAULT_SETTLE_S = 0.6
+DEFAULT_LOCK_SETTLE_S = 0.8
+DEFAULT_STEP_US = 50
+DEFAULT_STEP_DELAY_S = 0.04
 
-from Safe.hardware.safe_buzzer import BuzzerController
-from Safe.hardware.safe_leds import LEDController
-from Safe.hardware.safe_servo import ServoController
 
-
-# Class to simulate and coordinate safe events across the servo, LEDs, and buzzer
-class SafeController:
-    # Initializes the safe controller with optional servo, buzzer, and LED controllers
+class ServoController:
     def __init__(
         self,
-        servo: ServoController | None = None,
-        buzzer: BuzzerController | None = None,
-        leds: LEDController | None = None,
+        pin: int = DEFAULT_SERVO_PIN,
+        chip: int = DEFAULT_CHIP,
+        freq_hz: int = DEFAULT_SERVO_FREQ_HZ,
+        locked_pulse_us: int = DEFAULT_LOCKED_PULSE_US,
+        unlocked_pulse_us: int = DEFAULT_UNLOCKED_PULSE_US,
+        settle_s: float = DEFAULT_SETTLE_S,
+        lock_settle_s: float = DEFAULT_LOCK_SETTLE_S,
+        step_us: int = DEFAULT_STEP_US,
+        step_delay_s: float = DEFAULT_STEP_DELAY_S,
     ) -> None:
-        self.servo = servo
-        self.buzzer = buzzer
-        self.leds = leds
-        # Tracks whether the door is currently unlocked so state changes stay consistent
-        self.is_unlocked: bool = False
+        self.pin = pin
+        self.chip = chip
+        self.freq_hz = freq_hz
+        self.locked_pulse_us = locked_pulse_us
+        self.unlocked_pulse_us = unlocked_pulse_us
+        self.settle_s = settle_s
+        self.lock_settle_s = lock_settle_s
+        self.step_us = max(1, abs(step_us))
+        self.step_delay_s = max(0.0, step_delay_s)
+        self._current_pulse_us: int | None = None
 
-        # Start status LEDs in the default locked state when available
-        if self.leds is not None:
-            self.leds.set_locked()
+        self._handle = lgpio.gpiochip_open(self.chip)
+        if self._handle < 0:
+            raise RuntimeError(
+                f"Failed to open gpiochip{self.chip}: {lgpio.error_text(self._handle)}"
+            )
 
-    # Simulates a failed sign-in attempt without unlocking the door
-    def simulate_failed_signin(self) -> None:
-        print("Simulating event: failed signin")
-        if self.leds is not None:
-            self.leds.flash_error()
-        if self.buzzer is not None:
-            self.buzzer.mad_sound()
+        rc = lgpio.gpio_claim_output(self._handle, self.pin)
+        if rc < 0:
+            lgpio.gpiochip_close(self._handle)
+            raise RuntimeError(
+                f"Failed to claim GPIO {self.pin}: {lgpio.error_text(rc)}"
+            )
 
-    # Simulates a successful sign-in by flashing green, unlocking the door, and playing the chime
-    def simulate_pass_signin(self, force: bool = False) -> None:
-        print("Simulating event: pass signin")
-        if not self.is_unlocked or force:
-            if self.leds is not None:
-                self.leds.unlock_sequence()
-            if self.servo is not None:
-                self.servo.unlock()
-            self.is_unlocked = True
-            if self.buzzer is not None:
-                self.buzzer.happy_sound()
+    def _send_servo_pulse(self, pulse_width_us: int) -> None:
+        rc = lgpio.tx_servo(self._handle, self.pin, pulse_width_us, self.freq_hz)
+        if rc < 0:
+            raise RuntimeError(
+                f"Failed to send servo pulse {pulse_width_us} us: {lgpio.error_text(rc)}"
+            )
+        self._current_pulse_us = pulse_width_us
 
-    # Simulates closing and locking the door and returning status cues to locked
-    def simulate_door_close(self, force: bool = False) -> None:
-        print("Simulating event: door close")
-        if self.is_unlocked or force:
-            if self.servo is not None:
-                self.servo.lock()
-            self.is_unlocked = False
-            if self.leds is not None:
-                self.leds.close_safe()
-            if self.buzzer is not None:
-                self.buzzer.mad_sound()
+    def set_pulse_width(
+        self,
+        pulse_width_us: int,
+        settle_s: float | None = None,
+        release_after: bool = True,
+        smooth: bool = True,
+        step_us: int | None = None,
+        step_delay_s: float | None = None,
+    ) -> None:
+        step = self.step_us if step_us is None else max(1, abs(step_us))
+        delay = self.step_delay_s if step_delay_s is None else max(0.0, step_delay_s)
 
-    # Runs all three simulated safe events in sequence for end-to-end testing
-    def simulate_all_events(self, open_hold_s: float = 1.5, step_pause_s: float = 0.8) -> None:
-        self.simulate_failed_signin()
-        sleep(step_pause_s)
-        self.simulate_pass_signin(force=True)
-        sleep(open_hold_s)
-        self.simulate_door_close(force=True)
+        if smooth and self._current_pulse_us is not None and self._current_pulse_us != pulse_width_us:
+            start = self._current_pulse_us
+            direction = 1 if pulse_width_us > start else -1
+            for current in range(start + direction * step, pulse_width_us, direction * step):
+                self._send_servo_pulse(current)
+                if delay > 0:
+                    sleep(delay)
 
+        self._send_servo_pulse(pulse_width_us)
 
-# Parses CLI arguments so individual events or the full simulation can be triggered
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Simulate safe events on Raspberry Pi.")
-    parser.add_argument(
-        "event",
-        nargs="?",
-        default="simulate",
-        choices=("failed-signin", "pass-signin", "door-close", "simulate"),
-        help="Safe event to simulate (default: simulate all events in sequence)",
-    )
-    parser.add_argument(
-        "--hold-open",
-        type=float,
-        default=1.5,
-        help="Seconds to hold door unlocked between pass-signin and door-close",
-    )
-    return parser.parse_args()
+        wait_time = self.settle_s if settle_s is None else settle_s
+        if wait_time > 0:
+            sleep(wait_time)
 
+        if release_after:
+            self.stop_signal()
 
-# Main entry point keeping all hardware controllers open cleanly during simulation
-def main() -> None:
-    args = parse_args()
+    def unlock(self, smooth: bool = True) -> None:
+        self.set_pulse_width(
+            self.unlocked_pulse_us,
+            settle_s=self.settle_s,
+            release_after=True,
+            smooth=smooth,
+        )
 
-    with (
-        ServoController() as servo,
-        BuzzerController() as buzzer,
-        LEDController() as leds,
-    ):
-        safe = SafeController(servo=servo, buzzer=buzzer, leds=leds)
+    def lock(self, smooth: bool = True) -> None:
+        self.set_pulse_width(
+            self.locked_pulse_us,
+            settle_s=self.lock_settle_s,
+            release_after=False,
+            smooth=smooth,
+        )
 
-        if args.event == "failed-signin":
-            safe.simulate_failed_signin()
-        elif args.event == "pass-signin":
-            safe.simulate_pass_signin(force=True)
-        elif args.event == "door-close":
-            safe.simulate_door_close(force=True)
-        else:
-            safe.simulate_all_events(open_hold_s=args.hold_open)
+    def stop_signal(self) -> None:
+        # Duty cycle 0 turns off PWM cleanly without triggering tx_servo pulse-width validation
+        rc = lgpio.tx_pwm(self._handle, self.pin, self.freq_hz, 0)
+        if rc < 0:
+            raise RuntimeError(
+                f"Failed to stop PWM on GPIO {self.pin}: {lgpio.error_text(rc)}"
+            )
+
+    def close(self) -> None:
+        if getattr(self, "_handle", None) is not None and self._handle >= 0:
+            try:
+                lgpio.tx_pwm(self._handle, self.pin, self.freq_hz, 0)
+                lgpio.gpio_free(self._handle, self.pin)
+            finally:
+                lgpio.gpiochip_close(self._handle)
+                self._handle = -1
+
+    def __enter__(self) -> "ServoController":
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        self.close()
 
 
 if __name__ == "__main__":
-    main()
+    with ServoController() as servo:
+        servo.lock()
+        sleep(0.5)
+        servo.unlock()
+        sleep(0.8)
+        servo.lock()
