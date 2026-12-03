@@ -1,42 +1,39 @@
 from time import sleep
-from gpiozero import AngularServo, Device
-from gpiozero.pins.lgpio import LGPIOFactory
-import re
-import subprocess
+import lgpio
 
-
-def find_header_chip(default=15):
-    """Find the gpiochip number of the Pi 5 40-pin header (labeled pinctrl-rp1).
-    Chip numbers can change between boots, so ask gpiodetect instead of hard-coding."""
-    try:
-        out = subprocess.run(["gpiodetect"], capture_output=True, text=True, timeout=5).stdout
-        m = re.search(r"gpiochip(\d+)\s+\[pinctrl-rp1\]", out)
-        if m:
-            return int(m.group(1))
-    except Exception:
-        pass
-    return default
-
-
-GPIO_CHIP = find_header_chip()   # the chip labeled pinctrl-rp1 in gpiodetect
-print(f'Using gpiochip{GPIO_CHIP}')
-SERVO_PIN = 18   # GPIO 18 = physical pin 12 (lock servo)
-
-Device.pin_factory = LGPIOFactory(chip=GPIO_CHIP)
-
-servo = AngularServo(SERVO_PIN, min_angle=0, max_angle=180,
-                     min_pulse_width=0.0005, max_pulse_width=0.0024)
+GPIO_CHIP = 15
+SERVO_PIN = 12  # Change to your actual BCM GPIO pin
 
 
 def main() -> None:
+    handle = lgpio.gpiochip_open(GPIO_CHIP)
+    if handle < 0:
+        raise RuntimeError(
+            f"Failed to open gpiochip{GPIO_CHIP}: {lgpio.error_text(handle)}"
+        )
+
+    rc = lgpio.gpio_claim_output(handle, SERVO_PIN)
+    if rc < 0:
+        lgpio.gpiochip_close(handle)
+        raise RuntimeError(
+            f"Failed to claim GPIO {SERVO_PIN}: {lgpio.error_text(rc)}"
+        )
+
     try:
-        for angle in (0, 90, 180, 90, 0):
-            print(f"Moving to {angle} degrees")
-            servo.angle = angle
-            sleep(1.5)
+        for pulse_us in (1000, 1500, 2000, 1500, 1000):
+            print(f"Setting pulse width: {pulse_us} us")
+            rc_pwm = lgpio.tx_servo(handle, SERVO_PIN, pulse_us)
+            if rc_pwm < 0:
+                raise RuntimeError(
+                    f"tx_servo({pulse_us}) failed: {lgpio.error_text(rc_pwm)}"
+                )
+            sleep(1.2)
     finally:
-        servo.detach()   # stop the signal so the servo relaxes
-        servo.close()
+        try:
+            lgpio.tx_servo(handle, SERVO_PIN, 0)
+            lgpio.gpio_free(handle, SERVO_PIN)
+        finally:
+            lgpio.gpiochip_close(handle)
 
 
 if __name__ == "__main__":
