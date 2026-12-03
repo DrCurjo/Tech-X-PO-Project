@@ -1,8 +1,25 @@
 from time import sleep
 from gpiozero import AngularServo, Device
 from gpiozero.pins.lgpio import LGPIOFactory
+import re
+import subprocess
 
-GPIO_CHIP = 15   # gpiodetect shows the 40-pin header on gpiochip15 (pinctrl-rp1)
+
+def find_header_chip(default=15):
+    """Find the gpiochip number of the Pi 5 40-pin header (labeled pinctrl-rp1).
+    Chip numbers can change between boots, so ask gpiodetect instead of hard-coding."""
+    try:
+        out = subprocess.run(["gpiodetect"], capture_output=True, text=True, timeout=5).stdout
+        m = re.search(r"gpiochip(\d+)\s+\[pinctrl-rp1\]", out)
+        if m:
+            return int(m.group(1))
+    except Exception:
+        pass
+    return default
+
+
+GPIO_CHIP = find_header_chip()   # the chip labeled pinctrl-rp1 in gpiodetect
+print(f'Using gpiochip{GPIO_CHIP}')
 SERVO_PIN = 18   # GPIO 18 = physical pin 12 (lock servo)
 
 Device.pin_factory = LGPIOFactory(chip=GPIO_CHIP)
