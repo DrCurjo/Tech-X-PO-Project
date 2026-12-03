@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Remote Control</title>
+    <link rel="stylesheet" href="Remote.css">
+</head>
+<body>
+    <main class="remote">
+        <h1>Remote Control</h1>
+        <div class="compass" role="group" aria-label="Directional controls">
+            <button type="button" class="arrow up" data-dir="up" aria-label="Up">&#9650;</button>
+            <button type="button" class="arrow left" data-dir="left" aria-label="Left">&#9664;</button>
+            <button type="button" class="arrow right" data-dir="right" aria-label="Right">&#9654;</button>
+            <button type="button" class="arrow down" data-dir="down" aria-label="Down">&#9660;</button>
+        </div>
+    </main>
+    <script>
+        const activePointers = new Map();
+
+        function sendMove(direction, action) {
+            fetch(`/move/${direction}/${action}`, { method: "POST" });
+        }
+
+        function releasePointer(pointerId) {
+            const entry = activePointers.get(pointerId);
+            if (entry !== undefined) {
+                activePointers.delete(pointerId);
+                const stillHeld = Array.from(activePointers.values()).some(
+                    (other) => other.button === entry.button
+                );
+                if (!stillHeld) {
+                    entry.button.classList.remove("active");
+                    sendMove(entry.direction, "up");
+                }
+            }
+        }
+
+        document.querySelectorAll(".arrow").forEach((button) => {
+            button.addEventListener("pointerdown", (e) => {
+                e.preventDefault();
+                button.setPointerCapture(e.pointerId);
+                const direction = button.dataset.dir;
+                const alreadyHeld = Array.from(activePointers.values()).some(
+                    (entry) => entry.button === button
+                );
+                activePointers.set(e.pointerId, { direction, button });
+                button.classList.add("active");
+                if (!alreadyHeld) {
+                    sendMove(direction, "down");
+                }
+            });
+
+            button.addEventListener("pointerup", (e) => releasePointer(e.pointerId));
+            button.addEventListener("pointercancel", (e) => releasePointer(e.pointerId));
+            button.addEventListener("contextmenu", (e) => e.preventDefault());
+        });
+
+        document.querySelector(".compass").addEventListener(
+            "touchmove",
+            (e) => e.preventDefault(),
+            { passive: false }
+        );
+
+        window.addEventListener("blur", () => {
+            for (const pointerId of Array.from(activePointers.keys())) {
+                releasePointer(pointerId);
+            }
+        });
+    </script>
+</body>
+</html>
