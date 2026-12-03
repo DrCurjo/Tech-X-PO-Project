@@ -1,134 +1,153 @@
+import argparse
 from time import sleep
 import lgpio
 
-DEFAULT_CHIP = 15
-DEFAULT_SERVO_PIN = 12  # BCM GPIO 12 (physical pin 32)
-DEFAULT_SERVO_FREQ_HZ = 50
-DEFAULT_UNLOCKED_PULSE_US = 1500  # Full open
-DEFAULT_LOCKED_PULSE_US = 2100    # Full closed
-DEFAULT_SETTLE_S = 0.7
-DEFAULT_LOCK_SETTLE_S = 1.0
-DEFAULT_STEP_US = 25
-DEFAULT_STEP_DELAY_S = 0.04
+from Safe.hardware.safe_servo import DEFAULT_CHIP, ServoController
+
+DEFAULT_RED_LED_PIN = 17
+DEFAULT_GREEN_LED_PIN = 27
+DEFAULT_BUZZER_PIN = 22
+DEFAULT_HOLD_OPEN_S = 2.0
 
 
-class ServoController:
+class SafeHardwareController:
     def __init__(
         self,
-        pin: int = DEFAULT_SERVO_PIN,
         chip: int = DEFAULT_CHIP,
-        freq_hz: int = DEFAULT_SERVO_FREQ_HZ,
-        locked_pulse_us: int = DEFAULT_LOCKED_PULSE_US,
-        unlocked_pulse_us: int = DEFAULT_UNLOCKED_PULSE_US,
-        settle_s: float = DEFAULT_SETTLE_S,
-        lock_settle_s: float = DEFAULT_LOCK_SETTLE_S,
-        step_us: int = DEFAULT_STEP_US,
-        step_delay_s: float = DEFAULT_STEP_DELAY_S,
+        red_led_pin: int = DEFAULT_RED_LED_PIN,
+        green_led_pin: int = DEFAULT_GREEN_LED_PIN,
+        buzzer_pin: int = DEFAULT_BUZZER_PIN,
+        hold_open_s: float = DEFAULT_HOLD_OPEN_S,
+        servo: ServoController | None = None,
     ) -> None:
-        self.pin = pin
         self.chip = chip
-        self.freq_hz = freq_hz
-        self.locked_pulse_us = locked_pulse_us
-        self.unlocked_pulse_us = unlocked_pulse_us
-        self.settle_s = settle_s
-        self.lock_settle_s = lock_settle_s
-        self.step_us = max(1, abs(step_us))
-        self.step_delay_s = max(0.0, step_delay_s)
-        self._current_pulse_us: int | None = None
+        self.red_led_pin = red_led_pin
+        self.green_led_pin = green_led_pin
+        self.buzzer_pin = buzzer_pin
+        self.hold_open_s = max(0.0, hold_open_s)
+
+        self._owns_servo = servo is None
+        self.servo = servo if servo is not None else ServoController(chip=chip)
 
         self._handle = lgpio.gpiochip_open(self.chip)
         if self._handle < 0:
+            if self._owns_servo:
+                self.servo.close()
             raise RuntimeError(
                 f"Failed to open gpiochip{self.chip}: {lgpio.error_text(self._handle)}"
             )
 
-        rc = lgpio.gpio_claim_output(self._handle, self.pin)
-        if rc < 0:
-            lgpio.gpiochip_close(self._handle)
-            raise RuntimeError(
-                f"Failed to claim GPIO {self.pin}: {lgpio.error_text(rc)}"
-            )
+        self._claimed_pins: list[int] = []
+        for pin in (self.red_led_pin, self.green_led_pin, self.buzzer_pin):
+            if pin is not None:
+                rc = lgpio.gpio_claim_output(self._handle, pin, 0)
+                if rc < 0:
+                    self.close()
+                    raise RuntimeError(
+                        f"Failed to claim GPIO {pin}: {lgpio.error_text(rc)}"
+                    )
+                self._claimed_pins.append(pin)
 
-    def _send_servo_pulse(self, pulse_width_us: int) -> None:
-        rc = lgpio.tx_servo(self._handle, self.pin, pulse_width_us, self.freq_hz)
-        if rc < 0:
-            raise RuntimeError(
-                f"Failed to send servo pulse {pulse_width_us} us: {lgpio.error_text(rc)}"
-            )
-        self._current_pulse_us = pulse_width_us
-
-    def set_pulse_width(
-        self,
-        pulse_width_us: int,
-        settle_s: float | None = None,
-        release_after: bool = True,
-        smooth: bool = True,
-        step_us: int | None = None,
-        step_delay_s: float | None = None,
-    ) -> None:
-        step = self.step_us if step_us is None else max(1, abs(step_us))
-        delay = self.step_delay_s if step_delay_s is None else max(0.0, step_delay_s)
-
-        if smooth and self._current_pulse_us is not None and self._current_pulse_us != pulse_width_us:
-            start = self._current_pulse_us
-            direction = 1 if pulse_width_us > start else -1
-            for current in range(start + direction * step, pulse_width_us, direction * step):
-                self._send_servo_pulse(current)
-                if delay > 0:
-                    sleep(delay)
-
-        self._send_servo_pulse(pulse_width_us)
-
-        wait_time = self.settle_s if settle_s is None else settle_s
-        if wait_time > 0:
-            sleep(wait_time)
-
-        if release_after:
-            self.stop_signal()
-
-    def unlock(self, smooth: bool = True) -> None:
-        self.set_pulse_width(
-            self.unlocked_pulse_us,
-            settle_s=self.settle_s,
-            release_after=True,
-            smooth=smooth,
-        )
-
-    def lock(self, smooth: bool = True) -> None:
-        self.set_pulse_width(
-            self.locked_pulse_us,
-            settle_s=self.lock_settle_s,
-            release_after=False,
-            smooth=smooth,
-        )
-
-    def stop_signal(self) -> None:
-        rc = lgpio.tx_pwm(self._handle, self.pin, self.freq_hz, 0)
+    def _write_pin(self, pin: int | None, level: int) -> None:
+        if pin is None:
+            return
+        rc = lgpio.gpio_write(self._handle, pin, 1 if level else 0)
         if rc < 0:
             raise RuntimeError(
-                f"Failed to stop PWM on GPIO {self.pin}: {lgpio.error_text(rc)}"
+                f"Failed to write {level} to GPIO {pin}: {lgpio.error_text(rc)}"
             )
+
+    def set_leds(self, *, red: bool = False, green: bool = False) -> None:
+        self._write_pin(self.red_led_pin, 1 if red else 0)
+        self._write_pin(self.green_led_pin, 1 if green else 0)
+
+    def beep(self, duration_s: float = 0.12, repeat: int = 1, gap_s: float = 0.08) -> None:
+        if self.buzzer_pin is None:
+            return
+        for idx in range(max(1, repeat)):
+            self._write_pin(self.buzzer_pin, 1)
+            sleep(max(0.0, duration_s))
+            self._write_pin(self.buzzer_pin, 0)
+            if idx < repeat - 1 and gap_s > 0:
+                sleep(gap_s)
+
+    def pass_signin(self, hold_open_s: float | None = None) -> None:
+        wait_open = self.hold_open_s if hold_open_s is None else max(0.0, hold_open_s)
+        self.set_leds(red=False, green=True)
+        self.beep(duration_s=0.12, repeat=1)
+        self.servo.unlock()
+        if wait_open > 0:
+            sleep(wait_open)
+
+    def failed_signin(self) -> None:
+        self.set_leds(red=True, green=False)
+        self.beep(duration_s=0.18, repeat=2, gap_s=0.1)
+
+    def door_close(self) -> None:
+        self.set_leds(red=True, green=False)
+        self.servo.lock()
+        self.beep(duration_s=0.10, repeat=1)
+
+    def simulate(self) -> None:
+        self.failed_signin()
+        sleep(0.5)
+        self.pass_signin()
+        self.door_close()
 
     def close(self) -> None:
-        if getattr(self, "_handle", None) is not None and self._handle >= 0:
-            try:
-                lgpio.tx_pwm(self._handle, self.pin, self.freq_hz, 0)
-                lgpio.gpio_free(self._handle, self.pin)
-            finally:
-                lgpio.gpiochip_close(self._handle)
-                self._handle = -1
+        try:
+            for pin in getattr(self, "_claimed_pins", []):
+                try:
+                    lgpio.gpio_write(self._handle, pin, 0)
+                    lgpio.gpio_free(self._handle, pin)
+                except Exception:
+                    pass
+            self._claimed_pins = []
+        finally:
+            if getattr(self, "_handle", None) is not None and self._handle >= 0:
+                try:
+                    lgpio.gpiochip_close(self._handle)
+                finally:
+                    self._handle = -1
+            if getattr(self, "_owns_servo", False) and getattr(self, "servo", None) is not None:
+                self.servo.close()
 
-    def __enter__(self) -> "ServoController":
+    def __enter__(self) -> "SafeHardwareController":
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:
         self.close()
 
 
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Safe hardware controller")
+    parser.add_argument(
+        "action",
+        nargs="?",
+        default="simulate",
+        choices=["simulate", "pass-signin", "failed-signin", "door-close"],
+        help="Hardware action to run",
+    )
+    parser.add_argument("--red-led", type=int, default=DEFAULT_RED_LED_PIN)
+    parser.add_argument("--green-led", type=int, default=DEFAULT_GREEN_LED_PIN)
+    parser.add_argument("--buzzer", type=int, default=DEFAULT_BUZZER_PIN)
+    parser.add_argument("--hold-open", type=float, default=DEFAULT_HOLD_OPEN_S)
+    return parser.parse_args()
+
+
 if __name__ == "__main__":
-    with ServoController() as servo:
-        servo.lock()
-        sleep(0.5)
-        servo.unlock()
-        sleep(0.8)
-        servo.lock()
+    args = _parse_args()
+    with SafeHardwareController(
+        red_led_pin=args.red_led,
+        green_led_pin=args.green_led,
+        buzzer_pin=args.buzzer,
+        hold_open_s=args.hold_open,
+    ) as controller:
+        if args.action == "pass-signin":
+            controller.pass_signin()
+        elif args.action == "failed-signin":
+            controller.failed_signin()
+        elif args.action == "door-close":
+            controller.door_close()
+        else:
+            controller.simulate()
