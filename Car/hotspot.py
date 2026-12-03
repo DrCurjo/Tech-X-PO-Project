@@ -42,6 +42,27 @@ def start_hotspot():
         print("Error: nmcli is not installed.")
         sys.exit(1)
 
+def stop_hotspot():
+    print(f"Stopping Wi-Fi hotspot: {SSID}")
+
+    try:
+        result = subprocess.run(
+            ["nmcli", "device", "disconnect", f"{INTERFACE}"],
+            capture_output=True,
+            text=True,
+            check=True
+        )
+
+        print("Hotspot stopped successfully.")
+        return True
+
+    except subprocess.CalledProcessError as e:
+        print(f"Failed to stop hotspot: {e.stderr}")
+        return False
+
+    except FileNotFoundError:
+        print("NetworkManager (nmcli) is not installed.")
+        return False
 
 if __name__ == "__main__":
     start_hotspot()

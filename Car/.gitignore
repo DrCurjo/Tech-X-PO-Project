@@ -1,0 +1,66 @@
+
+# ========================================
+# Python
+# ========================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python packaging
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# ========================================
+# Arduino
+# ========================================
+*.hex
+*.elf
+*.bin
+*.map
+*.o
+*.d
+
+
+# ========================================
+# IDEs and Editors
+# ========================================
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+
+# ========================================
+# Logs
+# ========================================
+*.log
+logs/
+
+# ========================================
+# Environment Variables / Secrets
+# ========================================
+.env
+.env.*
+!.env.example
+
+# Credentials and keys
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
+secrets.json
+
+# ========================================
+# Temporary Files
+# ========================================
+*.tmp
+*.temp
+*.bak
+*.old

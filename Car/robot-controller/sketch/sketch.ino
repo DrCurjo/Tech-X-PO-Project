@@ -13,10 +13,10 @@ Adafruit_DCMotor *leftRear =
     motorShield.getMotor(2);
 
 Adafruit_DCMotor *rightFront =
-    motorShield.getMotor(3);
+    motorShield.getMotor(4);
 
 Adafruit_DCMotor *rightRear =
-    motorShield.getMotor(4);
+    motorShield.getMotor(3);
 
 unsigned long lastCommand = 0;
 
