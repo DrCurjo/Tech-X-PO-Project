@@ -13,7 +13,7 @@ from Safe.hardware.safe_servo import DEFAULT_CHIP, ServoController
 DEFAULT_RED_LED_PIN = 17
 DEFAULT_GREEN_LED_PIN = 27
 DEFAULT_BUZZER_PIN = 18
-DEFAULT_AUTO_CLOSE_S = 10.0
+DEFAULT_AUTO_CLOSE_S = 7.0
 
 
 class BuzzerController:
