@@ -4,7 +4,8 @@ import lgpio
 GPIO_CHIP = 15
 SERVO_PIN = 12  # BCM GPIO 12 (physical pin 32)
 SERVO_FREQ_HZ = 50
-PULSE_STEPS_US = (800, 750, 700, 650, 600)
+OPEN_STEPS_US = (800,)
+CLOSE_STEPS_US = (1000, 1200, 1400, 1500, 1600, 1800, 2000, 2200)
 STEP_SETTLE_S = 0.6
 PAUSE_BETWEEN_STEPS_S = 0.6
 
@@ -15,6 +16,17 @@ def send_pulse(handle: int, pin: int, pulse_us: int) -> None:
         raise RuntimeError(
             f"tx_servo({pulse_us}) failed on GPIO {pin}: {lgpio.error_text(rc)}"
         )
+
+
+def run_sequence(handle: int, pin: int, label: str, steps_us: tuple[int, ...]) -> None:
+    print(f"--- {label} ---")
+    for pulse_us in steps_us:
+        print(f"Pulse width: {pulse_us} us ({label.lower()})")
+        send_pulse(handle, pin, pulse_us)
+        sleep(STEP_SETTLE_S)
+        # Stop pulse output between steps to avoid holding stall current against a stop
+        send_pulse(handle, pin, 0)
+        sleep(PAUSE_BETWEEN_STEPS_S)
 
 
 def main() -> None:
@@ -33,13 +45,8 @@ def main() -> None:
         )
 
     try:
-        for pulse_us in PULSE_STEPS_US:
-            print(f"Pulse width: {pulse_us} us")
-            send_pulse(handle, SERVO_PIN, pulse_us)
-            sleep(STEP_SETTLE_S)
-            # Stop pulse output between steps to prevent holding against mechanical stops
-            send_pulse(handle, SERVO_PIN, 0)
-            sleep(PAUSE_BETWEEN_STEPS_S)
+        run_sequence(handle, SERVO_PIN, "OPEN TEST", OPEN_STEPS_US)
+        run_sequence(handle, SERVO_PIN, "CLOSE TEST", CLOSE_STEPS_US)
     finally:
         try:
             lgpio.tx_servo(handle, SERVO_PIN, 0, SERVO_FREQ_HZ)
